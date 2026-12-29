@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>بيتنا</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#1f7a55">
+<style>
+  body{font-family:system-ui,sans-serif;margin:0 auto;max-width:520px;padding:16px;background:#f5f6f4;color:#1d2b24}
+  h1{margin:0 0 12px}
+  button,input,select{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid #cdd5d0}
+  button{background:#1f7a55;color:#fff;border:0}
+  button.ghost{background:#e4e9e6;color:#1d2b24}
+  nav,form{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+  nav button{flex:1}
+  form input{flex:1;min-width:120px}
+  li{background:#fff;border-radius:10px;padding:10px 12px;margin-bottom:8px;display:flex;gap:8px;align-items:center}
+  li span{flex:1}
+  li.done span{text-decoration:line-through;opacity:.5}
+  ul{list-style:none;padding:0}
+  small{color:#6b766f;display:block}
+  .hide{display:none}
+  #err{color:#b3261e}
+</style>
+</head>
+<body>
+<h1>🏠 بيتنا</h1>
+<p id="err"></p>
+<button id="login">دخول بحساب جوجل</button>
+
+<main id="app" class="hide">
+  <nav>
+    <button id="tabE">المصاريف</button>
+    <button id="tabR" class="ghost">الطلبات</button>
+  </nav>
+
+  <section id="secE">
+    <h2>مصاريف الشهر: <b id="total">0</b> ج.م</h2>
+    <form id="fE">
+      <input id="eName" placeholder="صرفنا على إيه؟" required>
+      <input id="eAmount" placeholder="المبلغ" inputmode="decimal" required>
+      <select id="eCat">
+        <option>أكل وشرب</option><option>فواتير</option><option>مواصلات</option>
+        <option>صحة</option><option>تعليم</option><option>مستلزمات البيت</option><option>أخرى</option>
+      </select>
+      <button>إضافة</button>
+    </form>
+    <p id="cats"></p>
+    <ul id="listE"></ul>
+  </section>
+
+  <section id="secR" class="hide">
+    <form id="fR">
+      <input id="rName" placeholder="محتاجين إيه؟" required>
+      <button>إضافة</button>
+    </form>
+    <ul id="listR"></ul>
+  </section>
+
+  <button id="logout" class="ghost">خروج</button>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
+  from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+import { getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, query, orderBy, serverTimestamp }
+  from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyD1hibJZ2nqUnuMPgvoITLTfHdVfVCIvuY",
+  authDomain: "beitna-3d91f.firebaseapp.com",
+  projectId: "beitna-3d91f",
+  storageBucket: "beitna-3d91f.firebasestorage.app",
+  messagingSenderId: "583344615553",
+  appId: "1:583344615553:web:29eeb79ea680debfb35d80"
+});
+const auth = getAuth(app), db = getFirestore(app);
+const $ = id => document.getElementById(id);
+let user, stops = [];
+
+const fail = e => $("err").textContent =
+  e.code === "permission-denied" ? "الإيميل ده مش مسموح له، أو قواعد الأمان لسه متظبطتش."
+  : "حصلت مشكلة: " + (e.code || e.message);
+
+$("login").onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch(fail);
+$("logout").onclick = () => signOut(auth);
+
+function tab(e){
+  $("secE").classList.toggle("hide", !e);
+  $("secR").classList.toggle("hide", e);
+  $("tabE").classList.toggle("ghost", !e);
+  $("tabR").classList.toggle("ghost", e);
+}
+$("tabE").onclick = () => tab(true);
+$("tabR").onclick = () => tab(false);
+
+// يحوّل الأرقام العربية لإنجليزية
+const toNumber = s => Number(s.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace("٫", "."));
+
+function add(col, data){
+  $("err").textContent = "";
+  addDoc(collection(db, col), { ...data, by: user.displayName || user.email, at: serverTimestamp() }).catch(fail);
+}
+
+$("fE").onsubmit = ev => {
+  ev.preventDefault();
+  const amount = toNumber($("eAmount").value.trim());
+  if (!(amount > 0)) return $("err").textContent = "اكتب مبلغ صحيح.";
+  add("expenses", { name: $("eName").value.trim(), amount, category: $("eCat").value });
+  ev.target.reset();
+};
+$("fR").onsubmit = ev => {
+  ev.preventDefault();
+  add("requests", { name: $("rName").value.trim(), done: false });
+  ev.target.reset();
+};
+
+function row(text, sub){
+  const li = document.createElement("li"), span = document.createElement("span"), small = document.createElement("small");
+  span.textContent = text;
+  small.textContent = sub;
+  span.append(small);
+  li.append(span);
+  return li;
+}
+function btn(label, fn){
+  const b = document.createElement("button");
+  b.className = "ghost";
+  b.textContent = label;
+  b.onclick = fn;
+  return b;
+}
+const remove = (col, id) => () => confirm("تمسحه؟") && deleteDoc(doc(db, col, id)).catch(fail);
+const watch = (col, render) => onSnapshot(query(collection(db, col), orderBy("at", "desc")), render, fail);
+const when = x => x.data({ serverTimestamps: "estimate" }).at.toDate();
+
+onAuthStateChanged(auth, u => {
+  user = u;
+  $("login").classList.toggle("hide", !!u);
+  $("app").classList.toggle("hide", !u);
+  stops.forEach(s => s());
+  stops = [];
+  $("listE").replaceChildren();
+  $("listR").replaceChildren();
+  $("total").textContent = "0";
+  $("cats").textContent = "";
+  $("err").textContent = "";
+  if (!u) return;
+
+  stops.push(watch("expenses", snap => {
+    const now = new Date();
+    let total = 0;
+    const cats = {};
+    $("listE").replaceChildren(...snap.docs.map(x => {
+      const d = x.data(), date = when(x);
+      if (date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear()) {
+        total += d.amount;
+        const c = d.category || "أخرى";
+        cats[c] = (cats[c] || 0) + d.amount;
+      }
+      const li = row(`${d.name} — ${d.amount} ج.م`, `${d.category || "أخرى"} · ${d.by} · ${date.toLocaleDateString("ar-EG")}`);
+      li.append(btn("🗑", remove("expenses", x.id)));
+      return li;
+    }));
+    $("total").textContent = Math.round(total * 100) / 100;
+    $("cats").textContent = Object.entries(cats).sort((a, b) => b[1] - a[1])
+      .map(([c, v]) => `${c}: ${Math.round(v * 100) / 100}`).join(" | ");
+  }));
+
+  stops.push(watch("requests", snap => {
+    $("listR").replaceChildren(...snap.docs.map(x => {
+      const d = x.data(), li = row(d.name, d.by);
+      li.classList.toggle("done", d.done);
+      li.append(
+        btn(d.done ? "↩" : "✔ اتجاب", () => updateDoc(doc(db, "requests", x.id), { done: !d.done }).catch(fail)),
+        btn("🗑", remove("requests", x.id))
+      );
+      return li;
+    }));
+  }));
+});
+</script>
+</body>
+</html>
